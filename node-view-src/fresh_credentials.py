@@ -10,6 +10,30 @@ CONFIG = Path('/usr/local/etc/xray/config.json')
 XRAY = '/usr/local/bin/xray'
 DOMAIN, PORT = SETTINGS['domain'], SETTINGS['port']
 REALITY = SETTINGS['reality']
+GUARD_TAG = 'loho-reality-guard'
+GUARD_OUTBOUND = 'loho-reality-pass'
+
+
+def validate_guard(config):
+    guards = [b for b in config.get('inbounds', []) if b.get('tag') == GUARD_TAG]
+    expected = {'address':'127.0.0.1','port':REALITY['local_port'],'network':'tcp'}
+    expected_sniffing = {'enabled':True,'destOverride':['tls'],'routeOnly':True}
+    rules = config.get('routing', {}).get('rules', [])
+    expected_rules = [
+        {'type':'field','inboundTag':[GUARD_TAG],'domain':['full:'+REALITY['sni']],'outboundTag':GUARD_OUTBOUND},
+        {'type':'field','inboundTag':[GUARD_TAG],'outboundTag':'block'},
+    ]
+    passes = [b for b in config.get('outbounds', []) if b.get('tag') == GUARD_OUTBOUND]
+    blocks = [b for b in config.get('outbounds', []) if b.get('tag') == 'block']
+    if (len(config.get('inbounds', [])) != 2 or len(guards) != 1
+            or guards[0].get('protocol') != 'dokodemo-door'
+            or guards[0].get('listen') != '0.0.0.0' or guards[0].get('port') != REALITY['port']
+            or guards[0].get('settings') != expected or guards[0].get('sniffing') != expected_sniffing
+            or rules[:2] != expected_rules or len(passes) != 1
+            or len(blocks) != 1 or blocks[0].get('protocol') != 'blackhole'
+            or passes[0].get('protocol') != 'freedom'
+            or passes[0].get('settings') != {'redirect':'127.0.0.1:'+str(REALITY['local_port']),'proxyProtocol':2}):
+        raise ValueError('REALITY 入口的 SNI 防护配置不一致，未修改配置。')
 
 
 def managed_inbound(config):
@@ -20,6 +44,16 @@ def managed_inbound(config):
     stream = inbound.get('streamSettings', {})
     if inbound.get('protocol') != 'vless' or stream.get('network') != 'xhttp' or stream.get('security') != 'reality':
         raise ValueError('受管理节点入站的协议或安全方式不一致，未修改配置。')
+    if (inbound.get('listen') != '127.0.0.1' or inbound.get('port') != REALITY['local_port']
+            or stream.get('sockopt', {}).get('acceptProxyProtocol') is not True):
+        raise ValueError('REALITY 后端必须只监听本机并保留来源地址，未修改配置。')
+    identity = stream.get('realitySettings', {})
+    if (identity.get('target') != REALITY['sni'] + ':443'
+            or identity.get('serverNames') != [REALITY['sni']]
+            or not REALITY['short_id'] or identity.get('shortIds') != [REALITY['short_id']]
+            or stream.get('xhttpSettings') != {'path':REALITY['path'],'mode':'packet-up'}):
+        raise ValueError('REALITY 目标、身份标识或 XHTTP 参数与节点设置不一致，未修改配置。')
+    validate_guard(config)
     return inbound
 
 

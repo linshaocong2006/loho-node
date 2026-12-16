@@ -53,8 +53,10 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(settings['reality']['target'],'www.apple.com:443')
         self.assertEqual((username,password,bbr),('loho','long-password-2',False))
 
-        inbound, = installer.xray_config(settings,[],'test-key')['inbounds']
-        self.assertEqual(inbound['port'],3000)
+        guard, inbound = installer.xray_config(settings,[],'test-key')['inbounds']
+        self.assertEqual(guard['port'],3000)
+        self.assertEqual(inbound['port'],settings['reality']['local_port'])
+        self.assertEqual(inbound['listen'],'127.0.0.1')
         self.assertEqual(inbound['streamSettings']['security'],'reality')
         self.assertEqual(inbound['streamSettings']['xhttpSettings']['mode'],'packet-up')
         nginx = installer.nginx_config(settings)

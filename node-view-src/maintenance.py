@@ -95,7 +95,8 @@ def probe(settings):
     with tempfile.TemporaryDirectory(prefix='loho-probe-') as folder:
         path=Path(folder)/'client.json';path.write_text(json.dumps(config));os.chmod(path,0o600)
         with (Path(folder)/'client.log').open('w+') as output:
-            process=subprocess.Popen(['/usr/local/bin/xray','run','-config',str(path)],stdout=output,stderr=subprocess.STDOUT)
+            process=subprocess.Popen(['/usr/local/bin/xray','run','-config',str(path)],stdout=output,stderr=subprocess.STDOUT,
+                                     env=dict(os.environ, GODEBUG='multipathtcp=0'))
             try:
                 deadline=time.monotonic()+8
                 while True:
@@ -119,8 +120,11 @@ def probe(settings):
 
 
 def check(with_probe=False):
+    from manage_users import managed_inbound
     settings=json.loads(NODE.read_text())
-    run(['/usr/local/bin/xray','run','-test','-config','/usr/local/etc/xray/config.json']);run(['nginx','-t'])
+    managed_inbound(json.loads(Path('/usr/local/etc/xray/config.json').read_text()))
+    run(['env','XRAY_LOCATION_ASSET=/usr/local/share/xray','/usr/local/bin/xray','run','-test','-config','/usr/local/etc/xray/config.json'])
+    run(['nginx','-t'])
     for path,expected in (('/node-view/login.html',200),('/node-view/api/snapshot.json',401),('/node-view/manager/api/users',401)):
         c=TLS(settings)
         try:
@@ -129,7 +133,7 @@ def check(with_probe=False):
         finally:c.close()
     if with_probe:
         probe(settings)
-    print('Xray、Nginx配置和TLS登录保护通过'+('；完整代理链路通过。' if with_probe else '。'))
+    print('Xray、Nginx配置、SNI入口防护和TLS登录保护通过'+('；完整代理链路通过。' if with_probe else '。'))
 
 
 def reset_password():

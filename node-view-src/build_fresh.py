@@ -13,7 +13,7 @@ import tempfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
-VERSION = '10.3.3'
+VERSION = '10.4.0'
 PLACEHOLDER = 'd' * 64
 
 
@@ -136,6 +136,11 @@ def build(base, target):
     for name, source in {'manager.py':'fresh_manager.py','manage_users.py':'fresh_credentials.py',
                          'maintenance.py':'maintenance.py','README.txt':'FRESH_README.txt'}.items():
         files[name] = (ROOT/source).read_text()
+    # Guard connections have no proxy user and must not appear as user history.
+    guard_filter = "    if '[loho-reality-guard ' in line:\n        return None\n"
+    if guard_filter not in files['collector.py']:
+        files['collector.py'] = files['collector.py'].replace(
+            'def parse_line(line):\n', 'def parse_line(line):\n' + guard_filter, 1)
     release = json.loads(files['_release'])
     update_history(files, release)
     patch_auth_socket = runpy.run_path(str(ROOT/'upgrade-auth-socket.py'))['patch_source']

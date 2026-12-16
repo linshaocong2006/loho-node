@@ -1,7 +1,8 @@
-LoHo 完整一键部署 10.3.3
+LoHo 完整一键部署 10.4.0
 
-运行：将 loho-node-onekey.sh 上传到空白 VPS 的 /root/ 后执行：
-  sudo bash /root/loho-node-onekey.sh
+在空白 VPS 的 root 终端执行以下一行即可从 GitHub 安装。
+  apt-get update && apt-get install -y curl ca-certificates && curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 https://raw.githubusercontent.com/linshaocong2006/loho-node/main/install.sh -o /root/loho-install.sh && bash /root/loho-install.sh
+如果已手动上传完整安装包，执行 sudo bash /root/loho-node-onekey.sh。
 
 支持范围：Debian 12、13；Ubuntu 22.04、24.04、26.04；x86_64 / aarch64；systemd。
 这不是重装系统的工具，也不是已有节点的覆盖升级工具。
@@ -12,13 +13,18 @@ LoHo 完整一键部署 10.3.3
 包含当前仪表盘、连接历史、用户管理、通知、系统状态、登录设备管理。
 支持记住设备30天；记录保留7天。不包含已放弃的 HTTP 内容采集。
 
-安装前：准备域名 A 记录指向服务器；默认 IPv4 入口，若有 AAAA 记录需先正确处理。
+安装前将节点域名的 A 记录指向服务器公网 IPv4。此版本需要移除该域名的 AAAA 记录。
 使用普通 DNS 解析，不经 CDN 代理；域名每次安装时手动输入。
-两个对外端口可在安装时修改。TCP80 用于申请及续期面板证书。
+节点和面板对外端口可在安装时修改。TCP80 用于申请及续期面板证书。
 REALITY 目标域名是供握手使用的 HTTPS 站点，默认为 www.apple.com。自定义时只填写域名，不带 https://、端口或路径。
 目标需从 VPS 通过公网 TCP443 连接，支持 TLS 1.3 / HTTP/2，并与节点域名不同。
 安装器不会关闭防火墙、修改 SSH 或重装内核；服务商安全组和主机防火墙须允许 TCP80 和所选 HTTPS、REALITY 端口。
 证书申请默认跳过联系邮箱。到期监测不依赖证书机构邮件。
+公网只提供一个代理节点。REALITY 后端只监听 127.0.0.1，公网入口只放行与目标完全一致的 TLS SNI，其他域名、无 SNI 及非 TLS 请求均拒绝。入口通过本机 PROXY protocol v2 保留来源地址，防护转发不计入用户连接历史。
+安装时拒绝解析到 Cloudflare 已公布共享代理网段的目标（网段核对日期 2026-12-16），建议选择非共享 CDN 目标。此检查不能识别所有 CDN，也不能保证未来 DNS 记录不变。
+SNI 过滤限制了借用其他域名转发流量的路径。同 SNI 的普通 TLS 访问仍可回落到目标网站。请保留流量监控并自行设置带宽告警。
+每次新装独立生成密钥和非空 shortId。保留 TLS 证书校验，未启用 FinalMask 或 CA 证书固定。
+Xray 服务和本机检查客户端显式关闭 Go 默认 MPTCP。请及时应用系统内核安全更新，本脚本不会替换内核或重启服务器。
 客户端需支持 VLESS + XHTTP + REALITY。v2rayN/v2rayNG 使用兼容版本的 Xray 核心。
 
 输入：域名、面板端口[5000]、网站用户名[loho]、密码、REALITY 端口[3000]和目标域名[www.apple.com]。
@@ -58,16 +64,24 @@ iPad 在 Safari 添加到主屏幕即可独立窗口使用；安卓 APK 首次�
 配置和服务状态失败会自动停止本次新装并清理本次创建的应用文件；系统依赖与证书保留。
 不提供用户操作的版本回退命令。已有生产节点会被拒绝覆盖。
 
-内核固定 Xray 26.10.21，使用官方 Release，安装前核对内置SHA256。
+内核固定 Xray 26.11.9，使用官方 Release，安装前核对内置SHA256。
 Nginx/OpenSSL/Certbot采用发行版软件包；不编译旧版OpenSSL、不跳过下载证书校验。
 支持系统版本是适配范围；实际全新VPS安装由你执行，不能把本地模拟验证当作每个发行版的实机验证。
 安装后仍须从电脑/手机导入链接，确认外网至该服务器的实际可达性。
 GitHub 仓库中的 install.sh 下载并校验新装包。旧版 upgrade.sh 属于旧站点维护流程，新装 REALITY 请使用 install.sh。
 
 参考：
-  https://github.com/wulabing/xray_docker （REALITY + XHTTP 架构参考）
+  https://github.com/wulabing/xray_docker （SNI 入口过滤参考）
   https://xtls.github.io/en/config/transports/reality.html
-  https://github.com/XTLS/Xray-core/releases/tag/v26.10.21
+  https://github.com/XTLS/Xray-core/releases/tag/v26.11.9
   https://xtls.github.io/config/transports/splithttp.html
   https://eff-certbot.readthedocs.io/en/stable/using.html
 二维码qrcode与图标授权：见 vendor/qrcode-LICENSE.txt 和 IDENTITY_NOTICES.txt。
+
+安全核对资料（2026-12-16）：
+  https://xtls.github.io/config/transports/reality.html
+  https://github.com/XTLS/Xray-core/security/advisories/GHSA-5wf9-h793-w73c
+  https://github.com/XTLS/Xray-core/releases/tag/v26.10.31
+  https://www.cloudflare.com/ips/
+  https://telegra.ph/DMIT-August-26-Network-Security-Bulletin-08-29
+GHSA-5wf9-h793-w73c 的特定 CA 固定 / 缺少 serverName 配置在 Xray >=26.7.11 修复；本部署不使用该配置。不能把此公告等同于 REALITY 私钥泄漏或任意远程入侵。

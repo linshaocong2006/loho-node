@@ -25,12 +25,24 @@ import types
 import uuid
 import zipfile
 
-VERSION = '10.3.3'
-XRAY_VERSION = '26.10.21'
+VERSION = '10.4.0'
+XRAY_VERSION = '26.11.9'
 ASSETS = {
-    'x86_64': ('Xray-linux-64.zip', '0eec3ed4163c273d8c8bf821f7d219e257921cf584aa3fb970715e458e631978'),
-    'aarch64': ('Xray-linux-arm64-v8a.zip', 'd1304946c486d98e6b886e9b931eaaaebb23835b30e217638037b7f2721d4e9c'),
+    'x86_64': ('Xray-linux-64.zip', 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82'),
+    'aarch64': ('Xray-linux-arm64-v8a.zip', '64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be'),
 }
+GUARD_TAG = 'loho-reality-guard'
+GUARD_OUTBOUND = 'loho-reality-pass'
+# Cloudflare's published shared proxy ranges; checked 2026-12-16.
+# https://www.cloudflare.com/ips/ . This is an installation-time precaution,
+# not a claim to detect every CDN or prevent a future DNS change.
+SHARED_CDN_RANGES = tuple(ipaddress.ip_network(value) for value in (
+    '173.245.48.0/20','103.21.244.0/22','103.22.200.0/22','103.31.4.0/22',
+    '141.101.64.0/18','108.162.192.0/18','190.93.240.0/20','188.114.96.0/20',
+    '197.234.240.0/22','198.41.128.0/17','162.158.0.0/15','104.16.0.0/13',
+    '104.24.0.0/14','172.64.0.0/13','131.0.72.0/22','2400:cb00::/32',
+    '2606:4700::/32','2803:f800::/32','2405:b500::/32','2405:8100::/32',
+    '2a06:98c0::/29','2c0f:f248::/32'))
 APP = Path('/opt/loho-node-view')
 CONF = Path('/usr/local/etc/xray')
 SITE = Path('/etc/nginx/sites-available/loho-node.conf')
@@ -120,8 +132,12 @@ def check_reality_target(domain):
         addresses = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
         raise ValueError('REALITY 目标域名解析失败，请检查拼写或换一个域名。') from error
-    if not addresses or any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
+    ips = [ipaddress.ip_address(item[4][0]) for item in addresses]
+    ips = [getattr(ip, 'ipv4_mapped', None) or ip for ip in ips]
+    if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
         raise ValueError('REALITY 目标域名需解析到公网地址。')
+    if any(ip in network for ip in ips for network in SHARED_CDN_RANGES):
+        raise ValueError('REALITY 目标解析到 Cloudflare 共享代理网段，请换用非共享 CDN 目标。')
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.set_alpn_protocols(['h2'])
@@ -280,6 +296,7 @@ def settings_prompt(previous=None):
                     lambda value: choice_value(value.lower(),('y','n','yes','no')),'y' if old_bbr else 'n')
     bbr_enabled = bbr in ('y','yes')
     api = choose_internal(10085,{80,port,reality_port})
+    reality['local_port'] = choose_internal(33149,{80,port,reality_port,api})
     settings = {'domain':domain,'port':port,'api_endpoint':'127.0.0.1:'+str(api),
                 'reality':reality,'version':VERSION,'xray_version':XRAY_VERSION}
     log('\n请确认安装配置')
@@ -287,6 +304,7 @@ def settings_prompt(previous=None):
     log('后台用户名：'+username)
     log(f'REALITY 节点：{domain}:{reality_port}（VLESS + XHTTP packet-up，初始用户 ADMIN）')
     log('REALITY 目标：'+target)
+    log('节点防护：仅放行上述目标 SNI，REALITY 后端只监听本机。')
     log('域名解析：'+', '.join(records))
     log(f'需放行公网 TCP 80（证书验证）、{reality_port}（节点）、{port}（面板）。')
     log('启用 BBR：'+('是' if bbr_enabled else '否'))
@@ -298,19 +316,28 @@ def xray_config(settings,clients,reality_private_key):
         raise ValueError('缺少 REALITY 服务端密钥。')
     reality = settings['reality']
     stream = {'network':'xhttp','security':'reality',
+              'sockopt':{'acceptProxyProtocol':True},
               'xhttpSettings':{'path':reality['path'],'mode':'packet-up'},
               'realitySettings':{'target':reality['target'],'serverNames':[reality['sni']],
                                  'privateKey':reality_private_key,'shortIds':[reality['short_id']]}}
-    inbound = {'tag':reality['inbound_tag'],'listen':'0.0.0.0','port':reality['port'],
+    inbound = {'tag':reality['inbound_tag'],'listen':'127.0.0.1','port':reality['local_port'],
                'protocol':'vless','settings':{'clients':clients,'decryption':'none'},'streamSettings':stream,
                'sniffing':{'enabled':True,'destOverride':['http','tls','quic'],'routeOnly':True}}
+    guard = {'tag':GUARD_TAG,'listen':'0.0.0.0','port':reality['port'],'protocol':'dokodemo-door',
+             'settings':{'address':'127.0.0.1','port':reality['local_port'],'network':'tcp'},
+             'sniffing':{'enabled':True,'destOverride':['tls'],'routeOnly':True}}
     return {
         'log':{'access':'/var/log/xray/access.log','error':'/var/log/xray/error.log','loglevel':'warning'},
         'api':{'tag':'loho-local-api','listen':settings['api_endpoint'],'services':['StatsService','LoggerService']},
         'stats':{},'policy':{'levels':{'0':{'statsUserUplink':True,'statsUserDownlink':True}}},
-        'inbounds':[inbound],
-        'outbounds':[{'tag':'direct','protocol':'freedom'},{'tag':'block','protocol':'blackhole'}],
-        'routing':{'domainStrategy':'IPIfNonMatch','rules':[{'type':'field','ip':['geoip:private'],'outboundTag':'block'}]},
+        'inbounds':[guard,inbound],
+        'outbounds':[{'tag':'direct','protocol':'freedom'},{'tag':'block','protocol':'blackhole'},
+                     {'tag':GUARD_OUTBOUND,'protocol':'freedom',
+                      'settings':{'redirect':'127.0.0.1:'+str(reality['local_port']),'proxyProtocol':2}}],
+        'routing':{'domainStrategy':'IPIfNonMatch','rules':[
+            {'type':'field','inboundTag':[GUARD_TAG],'domain':['full:'+reality['sni']],'outboundTag':GUARD_OUTBOUND},
+            {'type':'field','inboundTag':[GUARD_TAG],'outboundTag':'block'},
+            {'type':'field','ip':['geoip:private'],'outboundTag':'block'}]},
     }
 
 
@@ -354,6 +381,7 @@ User=xray
 Group=xray
 UMask=0027
 Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray
+Environment=GODEBUG=multipathtcp=0
 ExecStart=/usr/local/bin/xray run -config /usr/local/etc/xray/config.json
 Restart=on-failure
 RestartSec=3
